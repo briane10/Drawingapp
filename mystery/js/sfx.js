@@ -192,6 +192,7 @@
       burst(t + 0.46, 0.8, 0.25, 'highpass', 6000);
     },
     buzzer() { const t = ac().currentTime; tone(150, t, 0.7, 'sawtooth', 0.18, 90); tone(155, t, 0.7, 'square', 0.08, 92); },
+    pop() { const t = ac().currentTime; tone(660, t, 0.08, 'sine', 0.18, 990); },
     yourturn() { const t = ac().currentTime; tone(880, t, 0.25, 'sine', 0.2); tone(1319, t + 0.14, 0.4, 'sine', 0.2); },
     cardflip() { const t = ac().currentTime; burst(t, 0.08, 0.3, 'highpass', 3000); tone(700, t + 0.06, 0.15, 'triangle', 0.12, 1100); },
     pickup() { const t = ac().currentTime; [784, 988, 1175, 1568].forEach((f, i) => tone(f, t + i * 0.06, 0.22, 'square', 0.05)); },

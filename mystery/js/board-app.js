@@ -295,8 +295,22 @@
     clearTimeout(roundTimer);
     roundTimer = setTimeout(() => { if (isMain() && S.room && (S.room.round || 0) !== i + 1) store.updateRoom(S.code, { round: i + 1 }).catch(() => {}); }, 150);
   }
+  function updateChat() {
+    if (!window.Chat) return;
+    const p = me();
+    const a = myActor();
+    window.Chat.update({
+      store, code: S.view === 'game' || S.view === 'join' ? S.code : null,
+      me: p ? { id: p.id, name: p.name, avatar: p.avatar, team: p.team || 1 } : null,
+      mode: S.room && S.room.mode, teamName: a && /^t\d$/.test(a) ? actorName(a, true) : null,
+      color: a ? actorColor(a) : '#e9c46a', isBoard: isBoard(), show: S.view === 'game' && !!S.me,
+      center: S.room ? 'the ' + (G(), roomById('tower').name) : 'the middle',
+      toast, sound: (n) => fxP(n),
+    });
+  }
   function render() {
     updateMusic();
+    updateChat();
     // phones: jump to my controls when my turn starts
     if (S.me && !isBoard() && S.room && S.room.phase === 'play') {
       const g = G();

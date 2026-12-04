@@ -76,6 +76,16 @@
         ch.subscribe((s) => onStatus && onStatus(s));
         return () => sb.removeChannel(ch);
       },
+      // Live messages between devices in a game (chat). Nothing is stored in the database.
+      chat(code, onMsg, onReady) {
+        const ch = sb.channel('mmchat-' + code, { config: { broadcast: { self: false } } });
+        ch.on('broadcast', { event: '*' }, (p) => onMsg(p.event, p.payload));
+        ch.subscribe((st) => { if (st === 'SUBSCRIBED' && onReady) onReady(); });
+        return {
+          send(event, payload) { return ch.send({ type: 'broadcast', event, payload }).catch(() => {}); },
+          close() { sb.removeChannel(ch); },
+        };
+      },
     };
   }
 
@@ -168,6 +178,15 @@
         write(db);
         emit({ table: 'mm_moves', type: 'INSERT', row: m });
         return m;
+      },
+      chat(code, onMsg, onReady) {
+        const bc = 'BroadcastChannel' in root ? new BroadcastChannel('mm_chat_' + code) : null;
+        if (bc) bc.onmessage = (m) => onMsg(m.data.event, m.data.payload);
+        if (onReady) setTimeout(onReady, 0);
+        return {
+          send(event, payload) { if (bc) bc.postMessage({ event, payload }); return Promise.resolve(); },
+          close() { if (bc) bc.close(); },
+        };
       },
       subscribe(code, onChange, onStatus) {
         const fn = (ev) => {

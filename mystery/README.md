@@ -49,6 +49,18 @@ To add a theme, add an entry to `THEMES` in `js/board-data.js` (and any new char
 - **📺 Watch on this screen:** on the join page, any TV, laptop, or tablet can become an extra board with no player attached.
   The main board (the host's iPad) is still the only one with host buttons.
 
+**Chat 💬** (works across houses): tap the 💬 button on your phone.
+- **👥 Team** chat is only seen by your teammates. Plan moves and share hunches. **🌍 Everyone** chat is for the whole game,
+  and those messages float up on the TV boards too.
+- Quick buttons (👍 😂 😱 🎉, “👀 Look at the board!”, “🏃 Go to …!”), unread badges, and a pop sound on new messages.
+- Messages travel live between devices (no database changes). A phone that joins late or wakes up gets the recent
+  history from the others. A simple filter keeps it family-friendly.
+
+**Music & sound:** each theme has its own background music (spooky harpsichord, island calypso, stadium organ), and there are
+sounds for dice, footsteps, doors, guesses, special squares, and a drumroll before every accusation. The main board plays
+everything (toggles in the lobby and side panel); watch screens once you tap 🔇; phones only play their own turn and
+secret-card sounds (tap 🔔 to switch to 🎵 music or 🔇 silent).
+
 **Teams** are picked at random when the game starts (even sizes, revealed on the TV), or the host can let players choose.
 
 It uses the same database tables, so there's no extra setup. Code: `js/board-data.js` (board layout), `js/board-engine.js` (rules),
