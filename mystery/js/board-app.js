@@ -47,6 +47,26 @@
   }
   function buzz(ms) { try { if (navigator.vibrate) navigator.vibrate(ms || 25); } catch (e) { /* ignore */ } }
   function sfx(n) { if (window.Sfx) window.Sfx.play(n); }
+  // Who makes noise: the main board plays music + effects; watch screens only once their sound is turned on;
+  // phones play only their own little sounds (your turn, your secret cards), and music only if asked for.
+  const boardFx = () => (isMain() ? session.fx !== false : S.watch ? !!session.watchSound : false);
+  const phoneFx = () => !!S.me && (session.phoneSound || 'fx') !== 'off';
+  const musicOn = () => (isMain() ? session.music !== false : S.watch ? !!session.watchSound && session.music !== false : !!S.me && session.phoneSound === 'all');
+  const fxB = (n) => { if (boardFx()) sfx(n); };
+  const fxP = (n) => { if (phoneFx()) sfx(n); };
+  const THEME_SFX = { manor: { step: 'step', enter: 'door', lights: 'thunder', win: 'fanfare' }, island: { step: 'sand', enter: 'splash', lights: 'wave', win: 'fanfare' }, sports: { step: 'squeak', enter: 'whistle', lights: 'thunder', win: 'cheer' } };
+  const TS = () => THEME_SFX[(D.T && D.T.id) || 'manor'] || THEME_SFX.manor;
+  function updateMusic() {
+    const M = window.Sfx && window.Sfx.Music;
+    if (!M) return;
+    if (S.view !== 'game' || !S.room || !musicOn()) { M.stop(); return; }
+    const pref = session.themePref;
+    const theme = S.room.phase === 'lobby' ? (isMain() && D.THEMES[pref] ? pref : D.themeOf(S.room)) : D.themeOf(S.room);
+    M.play(theme);
+    M.duck(S.room.phase === 'intro' || (S.room.phase === 'reveal' && !(S.room.reveal_step || 0)));
+  }
+  // Browsers only allow sound after a tap, so unlock audio on the first one.
+  document.addEventListener('pointerdown', () => { if (window.Sfx) window.Sfx.unlock(); setTimeout(updateMusic, 50); }, { once: true });
   function openModal(html) { $modal.innerHTML = '<div class="sheet">' + html + '</div>'; $modal.hidden = false; }
   function closeModal() { $modal.hidden = true; $modal.innerHTML = ''; }
   function friendlyError(e) {
@@ -186,29 +206,40 @@
     S.seenLog = g.log.length;
     const mine = myActor();
     fresh.forEach((e) => {
-      if (isMain() || (S.watch && session.watchSound)) {
-        if (e.t === 'roll') sfx('tick');
-        if (e.t === 'guess') sfx(e.shows.length ? 'whoosh' : 'sting');
-        if (e.t === 'special' && e.kind === 'lights') sfx('crash');
-        if (e.t === 'special' && e.kind !== 'lights') sfx('sparkle');
-        if (e.t === 'passage') sfx('whoosh');
-        if (e.t === 'accuse') { sfx(e.ok ? 'chime' : 'sting'); accuseFlash(e); }
-      } else if (S.watch && e.t === 'accuse') accuseFlash(e);
-      if (S.me && e.t === 'accuse') accuseFlash(e);
+      if (isBoard()) {
+        if (e.t === 'roll') fxB('dice');
+        if (e.t === 'guess') {
+          fxB('dundun');
+          if (e.shows.length) e.shows.forEach((x, i) => setTimeout(() => fxB('cardflip'), 1300 + i * 450));
+          else setTimeout(() => { fxB('gasp'); fxB('sting'); }, 1300);
+        }
+        if (e.t === 'special' && e.kind === 'lights') fxB(TS().lights);
+        if (e.t === 'special' && e.kind === 'clue') fxB('sparkle');
+        if (e.t === 'special' && e.kind === 'mag') fxB('pickup');
+        if (e.t === 'passage') fxB('whoosh');
+        if (e.t === 'hint') fxB('sparkle');
+        if (e.t === 'accuse') accuseFlash(e, boardFx());
+      }
+      if (S.me && e.t === 'accuse') accuseFlash(e, phoneFx() && e.actor === mine);
+      if (S.me && mine && e.actor === mine) {
+        if (e.t === 'guess') setTimeout(() => fxP(e.shows.length ? 'cardflip' : 'gasp'), 400);
+        if ((e.t === 'special' && e.kind !== 'lights') || e.t === 'hint') fxP(e.kind === 'mag' ? 'pickup' : 'sparkle');
+      }
       if (S.me && mine) {
         if (e.t === 'guess' && e.actor !== mine) {
           const mineShown = e.shows.find((x) => x.by === mine);
-          if (mineShown) { toast('🤫 You showed <b>' + esc(BE.cardLabel(mineShown.card)) + '</b> to ' + esc(actorName(e.actor)) + '.', 'gold', 5000); buzz(40); }
+          if (mineShown) { toast('🤫 You showed <b>' + esc(BE.cardLabel(mineShown.card)) + '</b> to ' + esc(actorName(e.actor)) + '.', 'gold', 5000); buzz(40); fxP('cardflip'); }
         }
         if (e.t === 'skipturn' || e.t === 'guess' || e.t === 'skip' || e.t === 'special' || e.t === 'accuse') {
-          if (g.current === mine && !g.over && e.actor !== mine) { toast('🎲 <b>Your turn!</b>', 'gold', 3500); buzz([80, 60, 80]); }
+          if (g.current === mine && !g.over && e.actor !== mine) { toast('🎲 <b>Your turn!</b>', 'gold', 3500); buzz([80, 60, 80]); fxP('yourturn'); }
         }
         if (e.t === 'special' && e.kind === 'lights') toast(D.T.specials.lights.emoji + ' ' + esc(D.T.specials.lights.text), 'bad', 4500);
       }
     });
   }
   function teamReveal() {
-    sfx('sparkle');
+    fxB('drumroll');
+    setTimeout(() => fxB('fanfare'), 1500);
     const teams = BE.TEAMS.slice(0, S.room.teams).map((t) => ({ t, ps: Object.values(S.players).filter((p) => (p.team || 1) === t.n) })).filter((x) => x.ps.length);
     const el = document.createElement('div');
     el.className = 'teamreveal';
@@ -217,14 +248,20 @@
     setTimeout(() => el.classList.add('out'), 5200);
     setTimeout(() => el.remove(), 5800);
   }
-  function accuseFlash(e) {
+  function accuseFlash(e, withSound) {
     const el = document.createElement('div');
-    el.className = 'objection ' + (e.ok ? 'ok' : 'bad');
-    el.innerHTML = '<div class="big">' + (e.ok ? 'SOLVED!' : 'WRONG!') + '</div><div class="sub">' + esc(actorName(e.actor)) + ' accused ' +
-      esc(sus(e.who).name) + ', with the ' + esc(wep(e.what).name) + ', in the ' + esc(roomById(e.where).name) + (e.ok ? '!' : '… but that’s not right!') + '</div>';
+    el.className = 'objection pending';
+    const line = esc(actorName(e.actor)) + ' accuses ' + esc(sus(e.who).name) + ', with the ' + esc(wep(e.what).name) + ', at the ' + esc(roomById(e.where).name) + '…';
+    el.innerHTML = '<div class="big">⚖️ ACCUSATION!</div><div class="sub">' + line + '</div>';
     document.body.appendChild(el);
-    setTimeout(() => el.classList.add('out'), 3600);
-    setTimeout(() => el.remove(), 4200);
+    if (withSound) sfx('drumroll');
+    setTimeout(() => {
+      el.className = 'objection ' + (e.ok ? 'ok' : 'bad');
+      el.innerHTML = '<div class="big">' + (e.ok ? 'SOLVED!' : 'WRONG!') + '</div><div class="sub">' + line.replace('…', e.ok ? '!' : '… but that’s not right!') + '</div>';
+      if (withSound) { if (e.ok) { sfx(TS().win); sfx('fanfare'); } else sfx('buzzer'); }
+    }, 1700);
+    setTimeout(() => el.classList.add('out'), 5200);
+    setTimeout(() => el.remove(), 5800);
   }
 
   // ---------- board host: end the game when someone wins ----------
@@ -259,6 +296,7 @@
     roundTimer = setTimeout(() => { if (isMain() && S.room && (S.room.round || 0) !== i + 1) store.updateRoom(S.code, { round: i + 1 }).catch(() => {}); }, 150);
   }
   function render() {
+    updateMusic();
     // phones: jump to my controls when my turn starts
     if (S.me && !isBoard() && S.room && S.room.phase === 'play') {
       const g = G();
@@ -371,7 +409,7 @@
     else if (ph === 'intro') body = `<div class="intro"><div class="story-slot" id="story-slot"></div><div class="story-after">${isMain() ? '<button class="btn gold" data-act="begin">🎲 Start playing</button>' : '<span class="muted">📺 Watching along with the main screen</span>'}</div></div>`;
     else if (ph === 'play') { G(); $app.innerHTML = boardPlayShell(); S.boardGame = S.room.game + S.room.case_id; S.tokPos = {}; updateBoardPlay(); return; }
     else body = boardReveal();
-    $app.innerHTML = `<div class="board phase-${ph}"><header class="bhead"><div class="bt">${S.room.phase === 'lobby' ? '🎲 <b>Marrowby Mysteries</b>' : D.T.emoji + ' <b>' + esc(D.T.title) + '</b>'}</div><div class="bcode">${S.watch ? '<button class="btn ghost tiny" data-act="stopwatch">📺 Watching · stop</button> ' : ''}Code <b>${esc(S.code)}</b>${S.online !== 'live' ? ' <span class="dot off"></span>' : ''}</div></header>${body}</div>`;
+    $app.innerHTML = `<div class="board phase-${ph}"><header class="bhead"><div class="bt">${S.room.phase === 'lobby' ? '🎲 <b>Marrowby Mysteries</b>' : D.T.emoji + ' <b>' + esc(D.T.title) + '</b>'}</div><div class="bcode">${S.watch ? soundButtons() + ' <button class="btn ghost tiny" data-act="stopwatch">📺 Watching · stop</button> ' : ''}Code <b>${esc(S.code)}</b>${S.online !== 'live' ? ' <span class="dot off"></span>' : ''}</div></header>${body}</div>`;
   }
 
   function joinUrl() {
@@ -412,6 +450,8 @@
           ${randomTeams(room) ? '' : '<button class="btn ghost small" data-act="shuffle">🔀 Shuffle teams</button>'}` : ''}
         <label class="lbl">Theme</label>
         <div class="seg themes">${[['random', '🎲', 'Random']].concat(D.THEME_IDS.map((id) => [id, D.THEMES[id].emoji, D.THEMES[id].name])).map(([id, em, nm]) => `<button class="${(session.themePref || 'random') === id ? 'on' : ''}" data-act="theme" data-v="${id}">${em} ${esc(nm)}</button>`).join('')}</div>
+        <label class="lbl">Music &amp; sound</label>
+        <div class="seg"><button class="${session.music !== false ? 'on' : ''}" data-act="togglemusic">🎵 Music ${session.music !== false ? 'on' : 'off'}</button><button class="${session.fx !== false ? 'on' : ''}" data-act="togglefx">🔊 Sounds ${session.fx !== false ? 'on' : 'off'}</button></div>
         <label class="lbl">Difficulty</label>
         <div class="seg">${['easy', 'normal', 'hard'].map((d) => `<button class="${room.difficulty === d ? 'on' : ''}" data-act="set" data-k="difficulty" data-v="${d}">${{ easy: '🙂 Easy', normal: '🧐 Normal', hard: '😈 Hard' }[d]}</button>`).join('')}</div>
         <p class="muted small">${{ easy: 'Up to 3 players show you a card for each guess. Walking into a place tells you if it’s where it happened. A wrong accusation just shows you one mistake. 2 free hints.', normal: 'Up to 2 players show you a card for each guess. Places tell you if it happened there. A wrong accusation knocks you out. 1 free hint.', hard: 'Classic rules: one card per guess, places don’t tell you anything, and a wrong accusation knocks you out.' }[room.difficulty]}</p>
@@ -508,8 +548,8 @@
         const steps = lastMove && lastMove.t === 'move' && lastMove.from === prev.node ? D.path(prev.node, target) : null;
         if (steps && steps.length > 2 && steps.length < 16) {
           const token = ++S.walk;
-          steps.slice(1, -1).forEach((n, i) => setTimeout(() => { if (S.walk !== token) return; const p = nodeXY(n, 0, 1); el.style.left = p[0] + '%'; el.style.top = p[1] + '%'; if (i % 2 === 0) sfx('tick'); }, i * 190));
-          setTimeout(() => { if (S.walk !== token) return; el.style.left = xy[0] + '%'; el.style.top = xy[1] + '%'; }, (steps.length - 2) * 190);
+          steps.slice(1, -1).forEach((n, i) => setTimeout(() => { if (S.walk !== token) return; const p = nodeXY(n, 0, 1); el.style.left = p[0] + '%'; el.style.top = p[1] + '%'; fxB(TS().step); }, i * 190));
+          setTimeout(() => { if (S.walk !== token) return; el.style.left = xy[0] + '%'; el.style.top = xy[1] + '%'; if (!D.NODES[target].hall) fxB(TS().enter); else fxB(TS().step); }, (steps.length - 2) * 190);
         } else { el.style.left = xy[0] + '%'; el.style.top = xy[1] + '%'; }
       } else { el.style.left = xy[0] + '%'; el.style.top = xy[1] + '%'; }
       S.tokPos[a] = { node: target };
@@ -578,6 +618,11 @@
     if (e.t === 'search') return `<div class="evt"><div class="bigemoji">🔍</div><div>${who} searched the ${esc(roomById(e.room).name)}. ${esc(D.T.helper.name)} whispered something…</div></div>`;
     return '';
   }
+  function soundButtons() {
+    if (isMain()) return `<button class="btn ghost tiny" data-act="togglemusic">${session.music !== false ? '🎵 Music on' : '🎵 Music off'}</button><button class="btn ghost tiny" data-act="togglefx">${session.fx !== false ? '🔊 Sounds on' : '🔇 Sounds off'}</button>`;
+    if (S.watch) return `<button class="btn ghost tiny" data-act="watchsound">${session.watchSound ? '🔊 Sound on' : '🔇 Sound off'}</button>`;
+    return '';
+  }
   function sidePanel(g, room) {
     const cur = g.current;
     const dice = g.dice && g.roll != null ? g.dice : (g.last && g.last.t === 'roll' ? g.last.dice : null);
@@ -593,7 +638,7 @@
       ${lastEventCard(g)}
       <div class="plist2">${players}</div>
       <div class="hostbar"><span class="muted small">Code <b>${esc(S.code)}</b>${S.online !== 'live' ? ' · reconnecting…' : ''}</span>
-        ${cur && isMain() ? '<button class="btn ghost tiny" data-act="skipturn">⏭ Skip turn</button>' : ''}<button class="btn ghost tiny" data-act="rules">📜 Rules</button></div>`;
+        ${cur && isMain() ? '<button class="btn ghost tiny" data-act="skipturn">⏭ Skip turn</button>' : ''}<button class="btn ghost tiny" data-act="rules">📜 Rules</button>${soundButtons()}</div>`;
   }
 
   // ---- reveal ----
@@ -658,7 +703,7 @@
       else if (room.phase === 'play') { G(); content = boardPlayShell(); }
     }
     S.shownTab = phoneTab();
-    $app.innerHTML = `<div class="phone ${S.shownTab === 'board' && room.phase === 'play' ? 'with-board' : ''}"><div class="ptop ${mine ? 'myturn' : ''}" style="--c:${color}"><div><b>${a && inGame(a) ? esc(actorName(a)) : 'Marrowby Mysteries'}</b>${room.mode === 'team' ? ' · ' + esc(p.name) : ''}</div><div class="who" data-act="profile">${p.avatar} ✏️</div></div>
+    $app.innerHTML = `<div class="phone ${S.shownTab === 'board' && room.phase === 'play' ? 'with-board' : ''}"><div class="ptop ${mine ? 'myturn' : ''}" style="--c:${color}"><div><b>${a && inGame(a) ? esc(actorName(a)) : 'Marrowby Mysteries'}</b>${room.mode === 'team' ? ' · ' + esc(p.name) : ''}</div><div class="ptop-r"><button class="sndbtn" data-act="phonesound" title="Sound on this phone">${{ off: '🔇', fx: '🔔', all: '🎵' }[session.phoneSound || 'fx']}</button><div class="who" data-act="profile">${p.avatar} ✏️</div></div></div>
       ${tabs}${S.online === 'offline' ? '<div class="banner warn small">Reconnecting…</div>' : ''}<div class="pmain">${content}</div></div>`;
     if (S.shownTab === 'board' && room.phase === 'play') { S.boardGame = room.game + room.case_id; S.tokPos = {}; updateBoardPlay(); }
   }
@@ -904,6 +949,19 @@
       case 'jointeam': await store.updatePlayer(S.me, { team: +v }); S.players[S.me].team = +v; render(); break;
       case 'share': share(); break;
       case 'none': break;
+      case 'togglemusic': session.music = session.music === false; saveSession(); if (window.Sfx) window.Sfx.unlock(); render(); break;
+      case 'togglefx': session.fx = session.fx === false; saveSession(); if (session.fx) sfx('ding'); render(); break;
+      case 'watchsound': session.watchSound = !session.watchSound; saveSession(); if (window.Sfx) window.Sfx.unlock(); if (session.watchSound) sfx('ding'); S.boardGame = null; render(); break;
+      case 'phonesound': {
+        const order = ['fx', 'all', 'off'];
+        session.phoneSound = order[(order.indexOf(session.phoneSound || 'fx') + 1) % 3];
+        saveSession();
+        if (window.Sfx) window.Sfx.unlock();
+        toast({ fx: '🔔 Sounds for your turn and your secret cards', all: '🎵 Music and sounds on this phone', off: '🔇 This phone is silent' }[session.phoneSound], '', 2500);
+        if (session.phoneSound !== 'off') sfx('ding');
+        render();
+        break;
+      }
       case 'ptab':
         if (S.room.phase === 'play') S.ptab = v; else S.itab = v === 'me' ? 'cards' : 'story';
         if (window.Sfx) window.Sfx.unlock();
@@ -965,7 +1023,7 @@
         S.seenLog = null;
         break;
       }
-      case 'begin': await patchRoom({ phase: 'play' }); break;
+      case 'begin': fxB('chime'); await patchRoom({ phase: 'play' }); break;
       case 'theme':
         session.themePref = v;
         saveSession();
@@ -980,7 +1038,7 @@
         break;
 
       // phone turn actions
-      case 'roll': buzz(); if (window.Sfx) window.Sfx.unlock(); await act({ a: 'roll' }); break;
+      case 'roll': buzz(); if (window.Sfx) window.Sfx.unlock(); fxP('dice'); await act({ a: 'roll' }); break;
       case 'passage': await act({ a: 'passage' }); break;
       case 'stay': await act({ a: 'stay' }); break;
       case 'hint': await act({ a: 'hint' }); break;

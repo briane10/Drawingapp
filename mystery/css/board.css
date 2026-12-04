@@ -148,3 +148,12 @@
 .story-stage.follower .st-controls { opacity: 1; bottom: auto; top: 3%; right: 3%; }
 .story-stage.follower .soundbtn { font-size: 1.1em; padding: .4em .8em; }
 .waiting .btn { margin-top: 8px; }
+
+/* sound buttons + the accusation drumroll */
+.ptop-r { display: flex; align-items: center; gap: 8px; }
+.sndbtn { background: none; border: 1px solid var(--line); border-radius: 10px; padding: 2px 8px; font-size: 1.1rem; cursor: pointer; }
+.hostbar .btn.tiny { font-size: .8em; }
+.objection.pending { background: #000d; }
+.objection.pending .big { color: var(--gold); text-shadow: 0 0 40px #e9c46a; animation: pendingPulse .35s ease-in-out infinite alternate; }
+@keyframes pendingPulse { from { transform: rotate(-4deg) scale(1); } to { transform: rotate(-4deg) scale(1.06); } }
+.objection.ok .big { color: #30a46c; text-shadow: 0 0 40px #30a46c, 6px 6px 0 #000; }
