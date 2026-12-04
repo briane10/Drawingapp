@@ -130,3 +130,21 @@
 .teamline { border: 2px solid var(--c); border-radius: 12px; padding: 8px; }
 
 .seg.themes button { flex: 1 1 45%; }
+
+/* ---------- every screen can be a board ---------- */
+.ptabs { position: sticky; top: calc(44px + env(safe-area-inset-top)); z-index: 9; display: flex; gap: 6px; padding: 8px 14px; background: #140d1cf2; backdrop-filter: blur(8px); }
+.ptabs button { flex: 1; padding: 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font-weight: 800; cursor: pointer; }
+.ptabs button.on { background: var(--gold); color: #2a1a00; border-color: var(--gold); }
+.ptabs button.glow { animation: myTurnGlow 1s ease-in-out infinite alternate; --c: var(--gold); }
+.phone.with-board .pmain { padding: 4px 6px; }
+.phone .bgplay { min-height: 0; height: auto; padding: 4px 0; display: flex; flex-direction: column; gap: 10px; }
+.phone .bg-board { width: 100%; height: auto; }
+.phone .bg-side { font-size: 14px; overflow: visible; }
+.phone .tok { font-size: 3.2vw; border-width: 2px; }
+.phone .pawn { font-size: 3vw; }
+.phone-story .story-stage { width: 100%; }
+.story-stage .st-wait { display: none; }
+.story-stage.waiting .st-wait { display: flex; position: absolute; inset: 0; z-index: 7; align-items: center; justify-content: center; text-align: center; padding: 1em; background: #0b0710cc; color: var(--gold); font: 800 2.4cqw var(--sans); }
+.story-stage.follower .st-controls { opacity: 1; bottom: auto; top: 3%; right: 3%; }
+.story-stage.follower .soundbtn { font-size: 1.1em; padding: .4em .8em; }
+.waiting .btn { margin-top: 8px; }

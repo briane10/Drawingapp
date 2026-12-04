@@ -25,9 +25,12 @@
   function saveSession() { lsSet(SESSION_KEY, session); }
   saveSession();
 
-  const S = { view: 'home', code: null, room: null, players: {}, moves: [], me: null, online: 'connecting', G: null, Gkey: '', draft: {}, busy: false, seenLog: null, shownTok: {}, story: null, open: new Set() };
+  const S = { watch: false, ptab: null, itab: 'story', wasMine: null, view: 'home', code: null, room: null, players: {}, moves: [], me: null, online: 'connecting', G: null, Gkey: '', draft: {}, busy: false, seenLog: null, shownTok: {}, story: null, open: new Set() };
   const isHost = () => !!(S.room && S.room.host_key === session.deviceKey);
-  const isBoard = () => isHost() && !S.me;
+  // Roles: the MAIN board (the host's iPad) runs the show; WATCH screens are extra boards anywhere
+  // (another house's TV, a laptop); PHONES are players, with a 📺 Board tab of their own.
+  const isMain = () => isHost() && !S.me && !S.watch;
+  const isBoard = () => (isHost() && !S.me) || !!S.watch;
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const me = () => S.players[S.me] || null;
   const myActor = () => { const p = me(); if (!p || !S.room) return null; return S.room.mode === 'team' ? 't' + (p.team || 1) : p.id; };
@@ -126,6 +129,7 @@
     if (!String(data.room.case_id || '').startsWith('board')) { location.replace('./?join=' + code); return false; }
     applyAll(data);
     S.me = session.players[code] && S.players[session.players[code]] ? session.players[code] : null;
+    S.watch = !S.me && !!((session.watch && session.watch[code]) || params.get('watch'));
     session.lastCode = code;
     saveSession();
     S.unsub = store.subscribe(code, applyChange, (st) => {
@@ -182,14 +186,15 @@
     S.seenLog = g.log.length;
     const mine = myActor();
     fresh.forEach((e) => {
-      if (isBoard()) {
+      if (isMain() || (S.watch && session.watchSound)) {
         if (e.t === 'roll') sfx('tick');
         if (e.t === 'guess') sfx(e.shows.length ? 'whoosh' : 'sting');
         if (e.t === 'special' && e.kind === 'lights') sfx('crash');
         if (e.t === 'special' && e.kind !== 'lights') sfx('sparkle');
         if (e.t === 'passage') sfx('whoosh');
         if (e.t === 'accuse') { sfx(e.ok ? 'chime' : 'sting'); accuseFlash(e); }
-      }
+      } else if (S.watch && e.t === 'accuse') accuseFlash(e);
+      if (S.me && e.t === 'accuse') accuseFlash(e);
       if (S.me && mine) {
         if (e.t === 'guess' && e.actor !== mine) {
           const mineShown = e.shows.find((x) => x.by === mine);
@@ -224,11 +229,11 @@
 
   // ---------- board host: end the game when someone wins ----------
   setInterval(() => {
-    if (!isBoard() || !S.room || S.room.phase !== 'play') return;
+    if (!isMain() || !S.room || S.room.phase !== 'play') return;
     const g = G();
     if (g && g.over && !S.endingSoon) {
       S.endingSoon = true;
-      setTimeout(async () => { S.endingSoon = false; if (S.room.phase === 'play') await patchRoom({ phase: 'reveal', reveal_step: 0 }); }, 4500);
+      setTimeout(async () => { S.endingSoon = false; if (S.room.phase === 'play') await patchRoom({ phase: 'reveal', reveal_step: 0, round: 0 }); }, 4500);
     }
   }, 700);
 
@@ -236,16 +241,36 @@
   // RENDER
   // =====================================================================
   function storyKey() {
-    if (!isBoard() || S.view !== 'game' || !S.room) return null;
-    if (S.room.phase === 'intro') return 'intro';
-    if (S.room.phase === 'reveal' && (S.room.reveal_step || 0) === 0) return 'reveal' + (S.room.game || 1);
+    if (S.view !== 'game' || !S.room) return null;
+    const ph = S.room.phase;
+    const k = ph === 'intro' ? 'intro' : ph === 'reveal' && (S.room.reveal_step || 0) === 0 ? 'reveal' : null;
+    if (!k) return null;
+    if (isMain()) return k + (S.room.game || 1);
+    if (S.watch || (S.me && phoneTab() === 'board')) return k + (S.room.game || 1) + ':follow';
     return null;
   }
+  // Followers jump to whatever card the main board is showing (room.round = card number + 1).
+  function syncStory() {
+    if (S.story && S.story.follower) S.story.ctl.goTo((S.room.round || 0) - 1);
+  }
+  let roundTimer = null;
+  function reportCard(i) {
+    clearTimeout(roundTimer);
+    roundTimer = setTimeout(() => { if (isMain() && S.room && (S.room.round || 0) !== i + 1) store.updateRoom(S.code, { round: i + 1 }).catch(() => {}); }, 150);
+  }
   function render() {
+    // phones: jump to my controls when my turn starts
+    if (S.me && !isBoard() && S.room && S.room.phase === 'play') {
+      const g = G();
+      const mine = !g.over && g.current === myActor();
+      if (mine && S.wasMine === false) S.ptab = 'me';
+      S.wasMine = mine;
+    }
     const sk = storyKey();
-    if (sk && S.story && S.story.key === sk && document.body.contains(S.story.el)) { announce(); return; }
+    if (sk && S.story && S.story.key === sk && document.body.contains(S.story.el)) { announce(); syncStory(); return; }
     if (S.story && (!sk || S.story.key !== sk)) { S.story.ctl.destroy(); S.story = null; }
-    if (isBoard() && S.view === 'game' && S.room && S.room.phase === 'play' && document.getElementById('bg-board') && S.boardGame === S.room.game + S.room.case_id) {
+    const boardUp = document.getElementById('bg-board') && S.boardGame === S.room.game + S.room.case_id;
+    if (S.view === 'game' && S.room && S.room.phase === 'play' && boardUp && (isBoard() || (S.me && phoneTab() === 'board' && S.shownTab === 'board'))) {
       announce();
       updateBoardPlay();
       return;
@@ -254,10 +279,21 @@
     const slot = document.getElementById('story-slot');
     if (sk && slot && window.Story) {
       G();
-      const cards = sk === 'intro' ? D.INTRO : revealCards();
-      const ctl = window.Story.mount(slot, cards, { onEnd: () => { const b = document.querySelector('.story-after .gold'); if (b) b.classList.add('glow'); } });
-      S.story = { key: sk, el: slot, ctl };
+      const cards = S.room.phase === 'intro' ? D.INTRO : revealCards();
+      const follower = sk.endsWith(':follow');
+      const ctl = window.Story.mount(slot, cards, follower
+        ? { follower: true, sound: S.watch ? !!session.watchSound : !!session.phoneSound, onSound: (on) => { if (S.watch) session.watchSound = on; else session.phoneSound = on; saveSession(); } }
+        : { onCard: reportCard, onEnd: () => { const b = document.querySelector('.story-after .gold'); if (b) b.classList.add('glow'); } });
+      S.story = { key: sk, el: slot, ctl, follower };
+      syncStory();
     }
+  }
+  function phoneTab() {
+    if (!S.room) return 'me';
+    if (S.room.phase === 'intro' || (S.room.phase === 'reveal' && !(S.room.reveal_step || 0))) return S.itab === 'cards' ? 'me' : 'board';
+    if (S.room.phase !== 'play') return 'me';
+    if (!S.ptab) { const g = G(); S.ptab = !g.over && g.current === myActor() ? 'me' : 'board'; }
+    return S.ptab;
   }
   function renderInner() {
     document.body.className = S.view === 'game' ? (isBoard() ? 'is-board' : 'is-phone') : '';
@@ -318,6 +354,7 @@
           <button class="btn gold big" data-act="saveprofile" ${blocked ? 'disabled' : ''}>${S.me ? 'Save' : '🎲 Join the game'}</button>
           ${S.me ? '<button class="btn ghost small" data-act="back">Cancel</button>' : ''}
         </div>
+        ${!S.me ? `<div class="card"><h2>📺 Just watching?</h2><p class="muted">Turn this screen into a board: a TV or laptop at another house, or a spare tablet. It shows the board, the story, and everything else, live.</p><button class="btn wide" data-act="watch">📺 Watch on this screen</button></div>` : ''}
         ${!S.me && others.length ? `<div class="card"><h2>Already playing on another device?</h2><p class="muted">Tap your name to continue as yourself.</p>
           <div class="reclaim">${others.map((o) => `<button class="chip" data-act="reclaim" data-v="${o.id}">${o.avatar} ${esc(o.name)}</button>`).join('')}</div></div>` : ''}
         <p class="foot"><a href="board.html">← Home</a></p>
@@ -331,10 +368,10 @@
     const ph = S.room.phase;
     let body = '';
     if (ph === 'lobby') body = boardLobby();
-    else if (ph === 'intro') body = `<div class="intro"><div class="story-slot" id="story-slot"></div><div class="story-after"><button class="btn gold" data-act="begin">🎲 Start playing</button></div></div>`;
+    else if (ph === 'intro') body = `<div class="intro"><div class="story-slot" id="story-slot"></div><div class="story-after">${isMain() ? '<button class="btn gold" data-act="begin">🎲 Start playing</button>' : '<span class="muted">📺 Watching along with the main screen</span>'}</div></div>`;
     else if (ph === 'play') { G(); $app.innerHTML = boardPlayShell(); S.boardGame = S.room.game + S.room.case_id; S.tokPos = {}; updateBoardPlay(); return; }
     else body = boardReveal();
-    $app.innerHTML = `<div class="board phase-${ph}"><header class="bhead"><div class="bt">${S.room.phase === 'lobby' ? '🎲 <b>Marrowby Mysteries</b>' : D.T.emoji + ' <b>' + esc(D.T.title) + '</b>'}</div><div class="bcode">Code <b>${esc(S.code)}</b>${S.online !== 'live' ? ' <span class="dot off"></span>' : ''}</div></header>${body}</div>`;
+    $app.innerHTML = `<div class="board phase-${ph}"><header class="bhead"><div class="bt">${S.room.phase === 'lobby' ? '🎲 <b>Marrowby Mysteries</b>' : D.T.emoji + ' <b>' + esc(D.T.title) + '</b>'}</div><div class="bcode">${S.watch ? '<button class="btn ghost tiny" data-act="stopwatch">📺 Watching · stop</button> ' : ''}Code <b>${esc(S.code)}</b>${S.online !== 'live' ? ' <span class="dot off"></span>' : ''}</div></header>${body}</div>`;
   }
 
   function joinUrl() {
@@ -354,7 +391,7 @@
     const room = S.room;
     const ps = Object.values(S.players).sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
     const u = joinUrl();
-    const pchip = (p) => `<button class="pchip" data-act="${room.mode === 'team' && !randomTeams(room) ? 'cycleteam' : 'kickask'}" data-v="${p.id}">${p.avatar} ${esc(p.name)}</button>`;
+    const pchip = (p) => `<button class="pchip" data-act="${!isMain() ? 'none' : room.mode === 'team' && !randomTeams(room) ? 'cycleteam' : 'kickask'}" data-v="${p.id}">${p.avatar} ${esc(p.name)}</button>`;
     const roster = randomTeams(room)
       ? `<div class="plist">${ps.map(pchip).join('') || '<p class="muted">Waiting for players…</p>'}</div><p class="muted small">🎲 Teams get picked at random when you start, with even sizes.</p>`
       : room.mode === 'team'
@@ -366,7 +403,8 @@
         <p>Open <b class="url">${esc(u.host + u.pathname)}</b><br>and type the code.</p>
         <button class="btn ghost small" data-act="share">📤 Send the invite link</button></section>
       <section class="panel"><h2>Players <span class="count">${ps.length}</span></h2>${roster}</section>
-      <section class="panel settings"><h2>Game settings</h2>
+      ${!isMain() ? `<section class="panel"><h2>📺 Watching</h2><p>This screen shows the board, the story, and everything else, in sync with the main screen.</p><p class="muted">Waiting for the host to start the game…</p></section>` : ''}
+      <section class="panel settings" ${isMain() ? '' : 'hidden'}><h2>Game settings</h2>
         <label class="lbl">Mode</label>
         <div class="seg"><button class="${room.mode === 'team' ? 'on' : ''}" data-act="set" data-k="mode" data-v="team">👥 Teams</button><button class="${room.mode === 'solo' ? 'on' : ''}" data-act="set" data-k="mode" data-v="solo">🕵️ Everyone for themselves</button></div>
         ${room.mode === 'team' ? `<label class="lbl">How many teams?</label><div class="seg">${[2, 3].map((k) => `<button class="${room.teams === k ? 'on' : ''}" data-act="set" data-k="teams" data-v="${k}">${k} teams</button>`).join('')}</div>
@@ -555,7 +593,7 @@
       ${lastEventCard(g)}
       <div class="plist2">${players}</div>
       <div class="hostbar"><span class="muted small">Code <b>${esc(S.code)}</b>${S.online !== 'live' ? ' · reconnecting…' : ''}</span>
-        ${cur ? '<button class="btn ghost tiny" data-act="skipturn">⏭ Skip turn</button>' : ''}<button class="btn ghost tiny" data-act="rules">📜 Rules</button></div>`;
+        ${cur && isMain() ? '<button class="btn ghost tiny" data-act="skipturn">⏭ Skip turn</button>' : ''}<button class="btn ghost tiny" data-act="rules">📜 Rules</button></div>`;
   }
 
   // ---- reveal ----
@@ -570,7 +608,7 @@
     const room = S.room;
     const g = G();
     if ((room.reveal_step || 0) === 0) {
-      return `<div class="reveal"><div class="story-slot" id="story-slot"></div><div class="story-after"><button class="btn gold" data-act="revstep" data-v="1">🏆 Results</button></div></div>`;
+      return `<div class="reveal"><div class="story-slot" id="story-slot"></div><div class="story-after">${isMain() ? '<button class="btn gold" data-act="revstep" data-v="1">🏆 Results</button>' : ''}</div></div>`;
     }
     const s = sus(g.sol.s);
     const w = wep(g.sol.w);
@@ -582,7 +620,7 @@
     return `<div class="reveal">
       <div class="solution"><div class="sface">${face(s.id, 'angry')}</div><div><div class="sname">${esc(s.full)}</div><div class="slines">${w.emoji} ${esc(w.name)} · ${r.emoji} ${esc(r.name)}</div></div></div>
       <table class="scores"><thead><tr><th></th><th>Detective</th><th>Guesses</th><th>Cards learned</th><th></th></tr></thead><tbody>${rows}</tbody></table>
-      <div class="controls"><button class="btn ghost" data-act="revstep" data-v="0">⬅ The story</button><button class="btn gold" data-act="again">🔁 Play again</button></div>
+      ${isMain() ? '<div class="controls"><button class="btn ghost" data-act="revstep" data-v="0">⬅ The story</button><button class="btn gold" data-act="again">🔁 Play again</button></div>' : ''}
     </div>`;
   }
 
@@ -609,8 +647,20 @@
     else if (room.phase === 'reveal') main = phoneReveal(g, a);
     else main = phoneTurn(g, a) + notebook(g, a);
     const mine = room.phase === 'play' && g && g.current === a;
-    $app.innerHTML = `<div class="phone"><div class="ptop ${mine ? 'myturn' : ''}" style="--c:${color}"><div><b>${a && inGame(a) ? esc(actorName(a)) : 'Marrowby Manor'}</b>${room.mode === 'team' ? ' · ' + esc(p.name) : ''}</div><div class="who" data-act="profile">${p.avatar} ✏️</div></div>
-      ${S.online === 'offline' ? '<div class="banner warn small">Reconnecting…</div>' : ''}<div class="pmain">${main}</div></div>`;
+    const storyPhase = room.phase === 'intro' || (room.phase === 'reveal' && !(room.reveal_step || 0));
+    const tabs = inGame(a) && (room.phase === 'play' || storyPhase)
+      ? `<nav class="ptabs">${storyPhase
+        ? `<button class="${phoneTab() === 'board' ? 'on' : ''}" data-act="ptab" data-v="board">📺 Story</button><button class="${phoneTab() === 'me' ? 'on' : ''}" data-act="ptab" data-v="me">${room.phase === 'intro' ? '🗂️ My cards' : '🏆 My result'}</button>`
+        : `<button class="${phoneTab() === 'me' ? 'on' : ''} ${mine ? 'glow' : ''}" data-act="ptab" data-v="me">${mine ? '🎲 Your turn!' : '🎮 Me'}</button><button class="${phoneTab() === 'board' ? 'on' : ''}" data-act="ptab" data-v="board">📺 Board</button>`}</nav>` : '';
+    let content = main;
+    if (inGame(a) && phoneTab() === 'board') {
+      if (storyPhase) content = '<div class="story-slot phone-story" id="story-slot"></div><p class="muted small center">The story plays in sync with the main screen. At another house? Tap 🔇 to turn the sound on.</p>';
+      else if (room.phase === 'play') { G(); content = boardPlayShell(); }
+    }
+    S.shownTab = phoneTab();
+    $app.innerHTML = `<div class="phone ${S.shownTab === 'board' && room.phase === 'play' ? 'with-board' : ''}"><div class="ptop ${mine ? 'myturn' : ''}" style="--c:${color}"><div><b>${a && inGame(a) ? esc(actorName(a)) : 'Marrowby Mysteries'}</b>${room.mode === 'team' ? ' · ' + esc(p.name) : ''}</div><div class="who" data-act="profile">${p.avatar} ✏️</div></div>
+      ${tabs}${S.online === 'offline' ? '<div class="banner warn small">Reconnecting…</div>' : ''}<div class="pmain">${content}</div></div>`;
+    if (S.shownTab === 'board' && room.phase === 'play') { S.boardGame = room.game + room.case_id; S.tokPos = {}; updateBoardPlay(); }
   }
   function phoneLobby() {
     const room = S.room;
@@ -645,7 +695,7 @@
     if (g.over) return `<div class="card center"><h2>${g.winner === a ? '🏆 You solved it!' : g.winner ? esc(actorName(g.winner)) + ' solved it!' : 'Game over'}</h2><p class="muted">Look at the TV!</p></div>`;
     if (g.current !== a) {
       const res = myResultCard(g, a);
-      return `${res}<div class="waiting" style="--c:${actorColor(g.current)}">${actorBadge(g.current)} <b>${esc(actorName(g.current, true))}’s turn</b><span>Watch the TV!</span></div>${g.out[a] ? '<p class="muted small center">You made a wrong accusation, so you can’t win this one, but you still show cards.</p>' : ''}`;
+      return `${res}<div class="waiting" style="--c:${actorColor(g.current)}">${actorBadge(g.current)} <b>${esc(actorName(g.current, true))}’s turn</b><span>Watch the TV, or</span><button class="btn small" data-act="ptab" data-v="board">📺 Watch the board here</button></div>${g.out[a] ? '<p class="muted small center">You made a wrong accusation, so you can’t win this one, but you still show cards.</p>' : ''}`;
     }
     const here = D.NODES[g.pos[a]];
     const hereRoom = here && !here.hall ? roomById(here.room) : null;
@@ -771,8 +821,8 @@
     if (code.length < 4) { toast('Type the 4-letter code from the TV.'); return; }
     try {
       if (!(await openRoom(code))) return;
-      S.view = S.me || isHost() ? 'game' : 'join';
-      if (isHost() && !S.me) keepAwake();
+      S.view = S.me || isHost() || S.watch ? 'game' : 'join';
+      if (isBoard()) keepAwake();
       render();
     } catch (e) { toast('⚠️ ' + friendlyError(e), 'bad', 6000); }
   }
@@ -837,6 +887,7 @@
             const p = await store.addPlayer({ room: S.code, name, avatar: d.avatar, team: team || 1 });
             S.players[p.id] = p;
             S.me = p.id;
+            S.watch = false;
             session.players[S.code] = p.id;
           }
           saveSession();
@@ -847,11 +898,34 @@
         } catch (err) { toast('⚠️ ' + friendlyError(err), 'bad'); }
         break;
       }
-      case 'reclaim': S.me = v; session.players[S.code] = v; saveSession(); S.view = 'game'; S.seenLog = null; render(); break;
+      case 'reclaim': S.watch = false; S.me = v; session.players[S.code] = v; saveSession(); S.view = 'game'; S.seenLog = null; render(); break;
       case 'back': S.draft.profile = null; S.view = 'game'; render(); break;
       case 'profile': S.draft.profile = null; S.view = 'join'; render(); break;
       case 'jointeam': await store.updatePlayer(S.me, { team: +v }); S.players[S.me].team = +v; render(); break;
       case 'share': share(); break;
+      case 'none': break;
+      case 'ptab':
+        if (S.room.phase === 'play') S.ptab = v; else S.itab = v === 'me' ? 'cards' : 'story';
+        if (window.Sfx) window.Sfx.unlock();
+        render();
+        window.scrollTo(0, 0);
+        break;
+      case 'watch':
+        S.watch = true;
+        session.watch = session.watch || {};
+        session.watch[S.code] = true;
+        saveSession();
+        S.view = 'game';
+        keepAwake();
+        render();
+        break;
+      case 'stopwatch':
+        S.watch = false;
+        if (session.watch) delete session.watch[S.code];
+        saveSession();
+        S.view = 'join';
+        render();
+        break;
       case 'set': {
         const k = el.dataset.k;
         await patchRoom({ [k]: k === 'teams' ? +v : v }).catch((err) => toast('⚠️ ' + friendlyError(err), 'bad'));
@@ -900,7 +974,7 @@
       case 'skipturn':
         if (g && g.current && confirm('Skip ' + actorName(g.current, true) + '’s turn?')) await act({ a: 'skipturn' }, g.current);
         break;
-      case 'revstep': await patchRoom({ reveal_step: +v }); break;
+      case 'revstep': await patchRoom({ reveal_step: +v, round: 0 }); break;
       case 'again':
         if (confirm('Play again with the same players? (New mystery!)')) { await patchRoom({ phase: 'lobby', case_id: 'board:' + (session.themePref || 'random'), game: (S.room.game || 1) + 1, actors: [], reveal_step: 0, seed: 0 }); S.seenLog = null; }
         break;
@@ -945,8 +1019,8 @@
     if (code) {
       try {
         if (!(await openRoom(code))) return;
-        S.view = S.me || isHost() ? 'game' : 'join';
-        if (isHost() && !S.me) keepAwake();
+        S.view = S.me || isHost() || S.watch ? 'game' : 'join';
+        if (isBoard()) keepAwake();
       } catch (e) { S.view = 'home'; toast('⚠️ ' + friendlyError(e), 'bad', 6000); }
     }
     render();

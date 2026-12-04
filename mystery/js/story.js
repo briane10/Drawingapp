@@ -202,10 +202,15 @@
     let i = 0;
     let playing = false;
     let started = false;
-    let voiceOn = o.voice !== false && 'speechSynthesis' in root;
+    // follower = another screen that mirrors the main one (it moves when goTo() is called)
+    const follower = !!o.follower;
+    let voiceOn = (follower ? !!o.sound : o.voice !== false) && 'speechSynthesis' in root;
     let timer = null;
     let token = 0;
-    el.innerHTML = `<div class="story-stage"><div class="st-holder"></div>
+    el.innerHTML = follower ? `<div class="story-stage follower started"><div class="st-holder"></div>
+      <div class="st-controls"><button data-st="sound" class="soundbtn">${voiceOn ? '🔊 Sound on' : '🔇 Sound off'}</button></div>
+      <div class="st-wait">⏳ The story will start on the main screen…</div></div>`
+      : `<div class="story-stage"><div class="st-holder"></div>
       <div class="st-controls">
         <button data-st="prev" title="Back">⏮</button>
         <button data-st="play" title="Play / pause">⏸</button>
@@ -247,12 +252,19 @@
       i = Math.max(0, Math.min(cards.length - 1, n));
       const card = cards[i];
       holder.innerHTML = cardHTML(card, i, cards.length);
-      if (card.sfx && root.Sfx) [].concat(card.sfx).forEach((s, k) => setTimeout(() => { if (cards[i] === card) root.Sfx.play(s); }, (card.sfxAt || 300) + k * 700));
-      if (!playing) return;
+      if (o.onCard) o.onCard(i);
+      const withSound = !follower || voiceOn;
+      if (withSound && card.sfx && root.Sfx) [].concat(card.sfx).forEach((s, k) => setTimeout(() => { if (cards[i] === card) root.Sfx.play(s); }, (card.sfxAt || 300) + k * 700));
       const parts = [];
       if (card.caption) parts.push(['narrator', card.caption]);
       if (card.say) parts.push([card.say.who, card.say.text]);
       if (card.title && !card.caption) parts.push(['narrator', card.title + (card.sub ? '. ' + card.sub : '')]);
+      if (follower) {
+        const myTok = token;
+        if (voiceOn) setTimeout(() => { if (myTok === token) speakQueue(parts, () => {}); }, 700);
+        return;
+      }
+      if (!playing) return;
       const text = parts.map((p) => p[1]).join(' ');
       const readMs = 2600 + text.length * 55;
       const startDelay = card.sfx && /crash|sting|knock/.test([].concat(card.sfx).join()) ? 1400 : 700;
@@ -277,6 +289,14 @@
       show(0);
     }
     el.addEventListener('click', (e) => {
+      if (follower) {
+        const sb = e.target.closest('[data-st=sound]');
+        if (!sb) return;
+        voiceOn = !voiceOn && 'speechSynthesis' in root;
+        sb.textContent = voiceOn ? '🔊 Sound on' : '🔇 Sound off';
+        if (voiceOn) { if (root.Sfx) root.Sfx.unlock(); try { speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); } catch (err) { /* ignore */ } if (o.onSound) o.onSound(true); show(i); } else { stopAudio(); if (o.onSound) o.onSound(false); }
+        return;
+      }
       if (e.target.closest('.st-start')) { start(); return; }
       const b = e.target.closest('[data-st]');
       if (!b) return;
@@ -292,6 +312,13 @@
     return {
       destroy() { clearTimeout(timer); token++; stopAudio(); el.innerHTML = ''; },
       start,
+      // followers: jump to card n (−1 = the main screen hasn't started yet)
+      goTo(n) {
+        const waiting = n < 0;
+        stage.classList.toggle('waiting', waiting);
+        if (waiting) { holder.dataset.shown = ''; holder.innerHTML = cardHTML(cards[0], 0, cards.length); return; }
+        if (n !== i || !holder.dataset.shown) { holder.dataset.shown = '1'; show(n); }
+      },
     };
   }
 

@@ -41,6 +41,14 @@ for 2–7 players or teams, ages 8+, in 20–40 minutes:
 Each theme has its own six characters, objects, special squares, opening story and reveal.
 To add a theme, add an entry to `THEMES` in `js/board-data.js` (and any new characters to `js/portraits.js`).
 
+**Every screen can be a board** (great for playing with family at another house):
+- Phones have **🎮 Me** and **📺 Board** tabs. The Board tab is the live board: tokens walking, dice, guesses. When it's your turn,
+  the phone jumps to your controls by itself.
+- The animated story plays **in sync** on every screen: when the main board moves to the next card, everyone follows.
+  Sound is off on phones (so a room full of phones isn't noisy); tap 🔇 to turn it on at another house.
+- **📺 Watch on this screen:** on the join page, any TV, laptop, or tablet can become an extra board with no player attached.
+  The main board (the host's iPad) is still the only one with host buttons.
+
 **Teams** are picked at random when the game starts (even sizes, revealed on the TV), or the host can let players choose.
 
 It uses the same database tables, so there's no extra setup. Code: `js/board-data.js` (board layout), `js/board-engine.js` (rules),
